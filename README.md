@@ -1,72 +1,74 @@
 # go-sslchecker
 
-域名 TLS 证书监控。单个可执行文件，自带网页，数据放在 SQLite。
+[中文](README.zh-CN.md)
 
-它会检查证书链、有效期、域名是否匹配、系统信任库能否验证，并标出 CA 证书是否使用 ECDSA P-256。Chrome 和 Edge 计划于 2027-03-15 00:00 UTC 起不再信任这类 CA。证书异常、连续检测失败和证书更换可以通过企业微信群机器人通知。
+A TLS certificate monitor for domain names. One binary, a built-in web UI, and SQLite storage.
 
-## 构建
+It checks the certificate chain, expiry, hostname match, and whether the system trust store can verify the chain. It also flags CA certificates that use ECDSA P-256. Chrome and Edge plan to stop trusting those CAs at 2027-03-15 00:00 UTC. Certificate problems, repeated check failures, and certificate replacements can be sent to a WeCom group robot.
 
-需要 Go 1.27 或与 go.mod 一致的版本。
+## Build
+
+Go 1.27, or the version in `go.mod`.
 
 ```bash
 cd /root/go-sslchecker
 CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o go-sslchecker .
 ```
 
-## 运行
+## Run
 
 ```bash
 ./go-sslchecker -data /var/lib/go-sslchecker -addr 127.0.0.1:8787
 ```
 
-浏览器打开 `http://127.0.0.1:8787`。第一次启动如果库里还没有口令，会生成一个随机初始口令，只在终端打印一次。数据库里只保存 PBKDF2 哈希。用这个口令登录后，必须先改成自己的口令。
+Open `http://127.0.0.1:8787`. On the first start, if the database has no password, the program prints a random initial password once in the terminal. The database stores only a PBKDF2 hash. After logging in with that password, you must change it before using the site.
 
-登录页有图片验证码。设置里可以开启 MFA：先把密钥加进验证器，输入一次动态码后才生效。之后登录要再填 6 位动态码。
+The login page has an image captcha. MFA can be turned on in Settings: add the secret to an authenticator, then enter one code to enable it. Later logins also require the 6-digit code.
 
-要对其他机器提供页面，直接改监听地址即可。初始口令已经存在，不必再为了监听而先设口令。也可以自己指定口令，这样不会要求首次修改：
+To serve other machines, change the listen address. Once a password exists, you do not need to set one again just to listen. You can also set the password yourself, which skips the forced first change:
 
 ```bash
-SSLCHECKER_PASSWORD='至少八位的口令' ./go-sslchecker -addr 0.0.0.0:8787 -data /var/lib/go-sslchecker
+SSLCHECKER_PASSWORD='a password of at least 8 characters' ./go-sslchecker -addr 0.0.0.0:8787 -data /var/lib/go-sslchecker
 ```
 
-口令会写入数据库。之后重启不必重复传入，除非要修改它。环境变量如果一直留着，每次启动都会用它覆盖数据库里的口令。
+The password is written to the database. Later restarts do not need the variable again unless you want to change it. If the variable stays set, every start overwrites the password in the database.
 
-忘记口令，或手机上的 MFA 丢了，在服务器上执行：
+If the password is forgotten, or the phone with MFA is lost, run this on the server:
 
 ```bash
-./go-sslchecker -data /var/lib/go-sslchecker -password '新口令至少八位' -apply
+./go-sslchecker -data /var/lib/go-sslchecker -password 'a new password of at least 8 characters' -apply
 ./go-sslchecker -data /var/lib/go-sslchecker -reset-mfa
 ```
 
-两条可以合在一次命令里。它们只写数据库然后退出。正在运行的进程会在下一次登录时读到新口令；MFA 关闭同样立即生效。`-password` 会出现在进程列表里，用完即退。
+The two flags can be combined in one command. They write the database and exit. A running process picks up the new password on the next login. Turning MFA off takes effect immediately. `-password` shows up in the process list, so the command should exit when it is done.
 
-单次检测不启动网站：
+Check one host without starting the site:
 
 ```bash
 ./go-sslchecker -check example.com
 ```
 
-退出码：0 正常，1 警告，2 严重，3 检测失败，4 参数错误。
+Exit codes: 0 ok, 1 warning, 2 critical, 3 check failed, 4 bad arguments.
 
-## 数据
+## Data
 
-- `sslchecker.db`：域名、检测记录、设置、通知
-- `backups/`：自动和手动备份，默认保留 14 份
-- 首次启动会立刻做一份备份。之后在每个检测周期里，若本地时间已过设置中的小时且当天还没有备份，再做一份
-- 网页的「备份」页可以下载、立即备份，或上传文件恢复。恢复前会先写一份 `pre-restore` 备份
+- `sslchecker.db`: domains, check history, settings, and notifications
+- `backups/`: automatic and manual backups, 14 kept by default
+- The first start writes a backup immediately. Later, during each check cycle, another backup is written after the configured local hour if that day does not already have one
+- The Backups page can download a file, back up now, or upload a file to restore. A `pre-restore` backup is written before a restore
 
-备份里有企业微信地址、口令哈希和 MFA 密钥。目录权限是 `0700`，数据库文件是 `0600`。
+Backups contain the WeCom webhook, the password hash, and the MFA secret. The directory mode is `0700`. The database file mode is `0600`.
 
-## 企业微信
+## WeCom
 
-在群里添加群机器人，把 Webhook 贴到「设置」。程序只向 `qyapi.weixin.qq.com` 发送。
+Add a group robot and paste its webhook into Settings. The program sends only to `qyapi.weixin.qq.com`.
 
-会通知：证书警告或严重问题、同一域名连续 3 次检测失败、问题持续超过提醒间隔、叶子证书指纹变化、从异常恢复。叶子密钥仍是 P-256、还没协商到混合 ML-KEM，只显示在页面上。
+It notifies on certificate warnings or critical findings, three consecutive check failures for the same domain, a problem that lasts past the reminder interval, a changed leaf fingerprint, and recovery from an abnormal state. A leaf key that is still P-256, or a handshake that did not negotiate hybrid ML-KEM, is shown on the page only.
 
-## 检测说明
+## Checks
 
-总览按剩余天数从少到多排列，还没有到期时间的放在最后。定时检测和「检测全部」按这个顺序逐个进行，只检测启用的域名。默认每 6 小时一轮。某个域名连接或握手失败时，会立刻再试一次；两次都失败才算这一轮失败。连续失败不满 3 次不发企业微信，总览和详情仍保留上一次检测成功的证书结果，并标出连续失败次数。满 3 次才通知，之后按提醒间隔重复。下一次检测成功会把次数清零。
+The overview is sorted by days remaining, fewest first. Domains with no expiry time are last. Scheduled checks and Check all follow that order and include only enabled domains. The default interval is 6 hours. If a connection or handshake fails, that domain is tried once more immediately. The round counts as a failure only when both tries fail. Fewer than 3 consecutive failures do not send WeCom. The overview and the detail page keep the last successful certificate result and show the failure streak. The third failure sends a notice, and later failures follow the reminder interval. The next successful check resets the streak.
 
-页面「检测」可以只查一个域名，不写入监控，也不发通知。已经加入的域名可以单独立即检测；单次失败同样会计入连续失败次数，但不会在这一次里自动重试。
+The Check page probes one domain without saving it or sending a notice. A domain already in the list can be checked on its own. That single failure counts toward the streak and is not retried automatically.
 
-P-256 的判定、各厂商日期和更换步骤写在网页的「安全建议」里，依据 2026-12-07 已公开的说明。
+How P-256 is decided, the vendor dates, and the replacement steps are on the Security advice page, based on public statements as of 2026-12-07.
