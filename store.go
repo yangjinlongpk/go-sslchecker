@@ -458,7 +458,8 @@ func (s *Store) ListDomains() ([]Domain, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	rows, err := s.db.Query(`SELECT ` + domainCols + ` FROM domains ORDER BY
-		CASE last_status WHEN 'crit' THEN 0 WHEN 'error' THEN 1 WHEN 'warn' THEN 2 WHEN 'ok' THEN 3 ELSE 4 END,
+		CASE WHEN last_not_after = '' THEN 1 ELSE 0 END,
+		last_not_after,
 		host, port`)
 	if err != nil {
 		return nil, err

@@ -78,6 +78,49 @@ func TestBackupRestore(t *testing.T) {
 	}
 }
 
+func TestListOrdersByRemainingDays(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	now := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	ids := map[string]int64{}
+	for _, host := range []string{"later.example", "none.example", "soon.example", "expired.example"} {
+		id, err := store.AddDomain(host, 443, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[host] = id
+	}
+	save := func(host string, after time.Time) {
+		t.Helper()
+		res := Result{
+			Status: statusOK, CheckedAt: now, HasLeaf: true, NotAfter: after,
+			Issuer: "CA", Subject: host, Fingerprint: "fp", TLSVersion: "TLS 1.3", DaysLeft: 1,
+		}
+		if err := store.CommitCheck(ids[host], host+":443", res, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("expired.example", now.Add(-48*time.Hour))
+	save("soon.example", now.Add(48*time.Hour))
+	save("later.example", now.Add(40*24*time.Hour))
+	list, err := store.ListDomains()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range list {
+		got = append(got, d.Host)
+	}
+	want := []string{"expired.example", "soon.example", "later.example", "none.example"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("order %v", got)
+	}
+}
+
 func TestListenRequiresPassword(t *testing.T) {
 	if err := listenAllowed("127.0.0.1:8787", false); err != nil {
 		t.Fatal(err)
@@ -555,7 +598,7 @@ func TestScanOrderRetryAndKeep(t *testing.T) {
 	calls = nil
 	app.scan(context.Background())
 	bad, _ = store.Domain(badID)
-	if bad.FailStreak != 2 || len(sent) != 0 || strings.Join(calls, ",") != "bad.example,bad.example,good.example" {
+	if bad.FailStreak != 2 || len(sent) != 0 || strings.Join(calls, ",") != "good.example,bad.example,bad.example" {
 		t.Fatalf("second round streak %d sent %d calls %v", bad.FailStreak, len(sent), calls)
 	}
 
