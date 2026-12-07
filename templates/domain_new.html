@@ -1,0 +1,19 @@
+{{define "content"}}
+<section class="card">
+  <h1>添加域名</h1>
+  <p class="muted">每行一个主机名。可以写 <code>example.com</code>、<code>example.com:8443</code> 或 <code>[2001:db8::1]:443</code>。以 # 开头的行会跳过。只看一次、不加入监控，用<a href="/check">单次检测</a>。</p>
+  <form method="post" action="/domains" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>域名
+      <textarea name="hosts" rows="8" required placeholder="example.com&#10;api.example.com:8443"></textarea>
+    </label>
+    <label>默认端口
+      <input name="port" inputmode="numeric" value="{{.Body}}">
+    </label>
+    <label>备注
+      <input name="note" maxlength="200" placeholder="可选，会写到这一批域名上">
+    </label>
+    <button type="submit">添加并检测</button>
+  </form>
+</section>
+{{end}}

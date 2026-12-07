@@ -1,0 +1,47 @@
+{{define "layout"}}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{.Title}} · go-sslchecker</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <a href="/">go-sslchecker</a>
+    <span>证书链检测</span>
+  </div>
+  {{if .Authed}}
+  <nav>
+    <a href="/" class="{{if eq .Nav "home"}}on{{end}}">总览</a>
+    <a href="/check" class="{{if eq .Nav "check"}}on{{end}}">检测</a>
+    <a href="/domains/new" class="{{if eq .Nav "new"}}on{{end}}">添加</a>
+    <a href="/advice" class="{{if eq .Nav "advice"}}on{{end}}">安全建议</a>
+    <a href="/notifications" class="{{if eq .Nav "notes"}}on{{end}}">通知</a>
+    <a href="/backups" class="{{if eq .Nav "backups"}}on{{end}}">备份</a>
+    <a href="/settings" class="{{if eq .Nav "settings"}}on{{end}}">设置</a>
+  </nav>
+  {{if .HasPassword}}
+  <form method="post" action="/logout" class="logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">退出</button>
+  </form>
+  {{end}}
+  {{end}}
+</header>
+{{if .Banner}}<div class="banner">{{.Banner}} <a href="/advice">说明和更换步骤</a></div>{{end}}
+<main class="{{if eq .Nav "home"}}wide{{end}}">
+  {{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
+  {{if and .Authed .Open}}<p class="notice">当前没有口令，并且只监听本机。要对外部提供页面，请先在设置里创建口令，再用 -addr 重新启动。</p>{{end}}
+  {{template "content" .}}
+</main>
+<footer class="{{if eq .Nav "home"}}wide{{end}}">
+  <span>go-sslchecker {{.Version}}</span>
+  <span>检测时间用北京时间显示。浏览器截止日期以厂商公告的 UTC 时间为准。</span>
+</footer>
+</body>
+</html>
+{{end}}

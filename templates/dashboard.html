@@ -1,0 +1,66 @@
+{{define "content"}}
+<section class="stats">
+  <article><b>{{.Body.Total}}</b><span>监控域名</span></article>
+  <article class="ok"><b>{{.Body.OK}}</b><span>正常</span></article>
+  <article class="bad"><b>{{.Body.Bad}}</b><span>需要处理</span></article>
+  <article class="bad"><b>{{.Body.P256CA}}</b><span>P-256 CA</span></article>
+  <article><b>{{.Body.P256Leaf}}</b><span>叶子仍是 P-256</span></article>
+  <article><b>{{.Body.Off}}</b><span>已停用</span></article>
+</section>
+<div class="row-actions">
+  <form method="post" action="/scan">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">检测全部</button>
+  </form>
+  <a href="/check">检测一个域名</a>
+  <p class="muted">最近一轮全量检测：{{.Body.LastScan}}。叶子 P-256 只作为升级建议，不单独发企业微信。</p>
+</div>
+{{if not .Body.Rows}}
+<section class="card empty">
+  <h1>还没有域名</h1>
+  <p>添加要监控的主机名。程序会拉取证书链，核对有效期、域名、信任路径，以及 CA 是否使用 ECDSA P-256。</p>
+  <a class="button" href="/domains/new">添加域名</a>
+</section>
+{{else}}
+<div class="table-wrap">
+<table class="dash">
+  <thead>
+    <tr>
+      <th>域名</th>
+      <th>状态</th>
+      <th>剩余</th>
+      <th>到期 (UTC)</th>
+      <th>颁发者</th>
+      <th>协议</th>
+      <th>最近检测</th>
+      <th class="act"></th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Body.Rows}}
+    <tr>
+      <td class="wrap">
+        <a href="/domains/{{.ID}}">{{.Addr}}</a>
+        {{if .Note}}<div class="muted">{{.Note}}</div>{{end}}
+        {{range .Badges}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}
+      </td>
+      <td class="act"><span class="pill {{.Status}}">{{.StatusText}}</span></td>
+      <td class="act">{{.Days}}</td>
+      <td class="mono act">{{.Expiry}}</td>
+      <td class="wrap">{{.Issuer}}</td>
+      <td class="mono wrap">{{.Proto}}</td>
+      <td class="mono act">{{.Checked}}</td>
+      <td class="act">
+        <form method="post" action="/domains/{{.ID}}/check">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="next" value="/">
+          <button type="submit" class="small">检测</button>
+        </form>
+      </td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+{{end}}

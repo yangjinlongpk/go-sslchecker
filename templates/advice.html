@@ -1,0 +1,88 @@
+{{define "content"}}
+<article class="prose">
+  <h1>P-256 CA 信任期限和更换</h1>
+  <p class="muted">以下内容按 {{.Body.AsOf}} 已公开的厂商说明整理。Mozilla、Apple 若之后公布日期，以他们的公告为准。</p>
+
+  <h2>先看结论</h2>
+  <p>2027-03-15 00:00 UTC（北京时间 {{.Body.ChromeSH}}）起，Chrome 和 Edge 计划不再信任证书链里使用 ECDSA P-256（secp256r1）的 CA 密钥。受影响的是中间证书和根证书，不是站点自己那张叶子证书的密钥。访问仍挂在这类 CA 上的网站时，浏览器会显示全页警告。</p>
+  {{if .Body.PastChrome}}
+  <p>这个截止日期已经过去。</p>
+  {{else}}
+  <p>距离 Chrome / Edge 的截止日期还有 {{.Body.DaysChrome}} 天。</p>
+  {{end}}
+  <p>只把叶子证书重新签一张、颁发者仍是原来的 P-256 中间证书，解决不了这次拦截。需要整条链的 CA 都不再使用 P-256。</p>
+
+  <h2>时间表</h2>
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>时间</th><th>谁</th><th>做什么</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>2026-12-03</td>
+        <td>Chrome</td>
+        <td>宣布自 {{.Body.ChromeUTC}} 起不信任 ECDSA P-256 的 CA 密钥。叶子密钥不是触发条件，但 Chrome 建议站点密钥也离开 P-256。</td>
+      </tr>
+      <tr>
+        <td>2026-12-04</td>
+        <td>Microsoft Edge</td>
+        <td>自 {{.Body.ChromeUTC}} 起不信任链上任意 P-256 CA，包含根证书，也包含 WebView2。建议更换为符合 CNSA 1.0 的 CA。</td>
+      </tr>
+      <tr>
+        <td>{{.Body.WindowsUTC}}</td>
+        <td>Windows 可信根</td>
+        <td>微软可信根计划同日宣布移除 ECDSA P-256 根证书的信任。公开报道中的日期是 {{.Body.WindowsUTC}}（北京时间 {{.Body.WindowsSH}}），范围是根证书，不是所有中间证书。部署前核对微软公告原文。{{if not .Body.PastWindows}}距离该日期还有 {{.Body.DaysWindows}} 天。{{end}}</td>
+      </tr>
+      <tr>
+        <td>截至 {{.Body.AsOf}}</td>
+        <td>Mozilla</td>
+        <td>表示正在评估让 WebPKI 离开 P-256，尚未公布 Firefox 的截止日期。</td>
+      </tr>
+      <tr>
+        <td>截至 {{.Body.AsOf}}</td>
+        <td>Apple</td>
+        <td>未见与 Chrome 对等的公开截止日期。同一张中间证书往往也在 Apple 的信任库里，不要因为 Safari 暂时还能打开就推迟更换。</td>
+      </tr>
+    </tbody>
+  </table>
+  </div>
+
+  <h2>检测结果怎么读</h2>
+  <ul>
+    <li><b>证书链里有 ECDSA P-256 的 CA</b>：要在截止日期前换链。如果叶子证书的到期日晚于 2027-03-15，浏览器会在证书仍然有效时开始警告，不要按到期日排期。</li>
+    <li><b>站点证书的公钥是 ECDSA P-256</b>：这是升级建议，不是 3 月 15 日的拦截条件。企业微信默认不为这一项单独发消息。</li>
+    <li><b>服务器没有发送完整中间链</b>：本程序可能通过 AIA 补齐后才验证通过。很多客户端不会自己下载中间证书，需要在服务器上装齐。</li>
+    <li><b>约 90 天的证书</b>：2026-12-15 之后若仍由 P-256 CA 签发，到期日会落到 2027-03-15 之后或紧贴该日。以证书上的 notAfter 为准，续期时就换链。</li>
+  </ul>
+
+  <h2>更换步骤</h2>
+  <ol>
+    <li>打开域名详情，看证书链里哪一张标了 P-256，角色是中间 CA 还是根。</li>
+    <li>联系签发这张证书的 CA 或托管商，说明需要一条中间证书和根证书都不是 ECDSA P-256 的新链。优先 ECDSA P-384 或 RSA 3072 及以上，这是 CNSA 1.0 的认证算法。</li>
+    <li>部署时同时安装新的叶子和中间证书。</li>
+    <li>回到这里立即检测。链上不再出现 P-256 CA，并且系统信任库验证通过，这次截止日期才算处理完。</li>
+    <li>使用 acme.sh 的 <code>--ecc</code> 时，叶子密钥常常是 P-256。这和中间证书是不是 P-256 是两件事。看链视图里的曲线，不要只看文件名里的 ecc。</li>
+  </ol>
+
+  <h2>密钥交换和后续的后量子证书</h2>
+  <p>Chrome 和 Microsoft 建议在 TLS 1.3 上启用混合密钥交换 X25519MLKEM768。它保护的是会话密钥。探测时如果协商到了这个组，详情页会记下来。没有协商到，通常表示服务器没开，或握手停在 TLS 1.2。换一张证书不会自动打开它。</p>
+  <p>Merkle Tree Certificates 是后续的后量子站点身份认证。Chrome 和 Edge 的目标是 2027 年初提供。它不能代替在截止日期前换掉 P-256 CA。</p>
+
+  <h2>企业微信会发什么</h2>
+  <ul>
+    <li>状态变为警告或严重</li>
+    <li>检测连续失败 3 次。中途会再试一次，两次都失败才记一次</li>
+    <li>同一问题持续超过设置的提醒间隔</li>
+    <li>叶子证书指纹变化，也就是证书被换过</li>
+    <li>从异常恢复为正常（可在设置里关闭）</li>
+  </ul>
+  <p>叶子 P-256、RSA 2048、尚未协商到混合 ML-KEM、缺少 OCSP Stapling 或嵌入式 SCT，都留在页面的「建议和观察」里，不单独打扰群。</p>
+
+  <h2>来源</h2>
+  <ul>
+    <li><a href="https://blog.google/security/keeping-https-connections-safe-in-chrome/">Keeping HTTPS Connections Safe in Chrome</a>（2026-12-03）</li>
+    <li><a href="https://blogs.windows.com/msedgedev/2026/12/04/post-quantum-certificate-changes-coming-to-microsoft-edge/">Post-quantum certificate changes coming to Microsoft Edge</a>（2026-12-04）</li>
+    <li><a href="https://media.defense.gov/2026/Dec/01/2004039413/-1/-1/0/CSA_Immediate_Actions_Push_Toward_PQC.PDF">CNSA / 向后量子迁移的即时行动说明</a></li>
+    <li><a href="https://datatracker.ietf.org/doc/draft-ietf-plants-merkle-tree-certs/">Merkle Tree Certificates 草案</a></li>
+  </ul>
+</article>
+{{end}}

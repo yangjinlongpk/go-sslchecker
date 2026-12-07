@@ -1,0 +1,41 @@
+{{define "content"}}
+<section class="card">
+  <h1>SQLite 备份</h1>
+  <p class="muted">数据库在数据目录的 sslchecker.db。自动备份在检测周期里执行：若今天还没有备份，并且本地时间已过设置中的小时，就做一份。首次启动且从未备份时会立刻做一份。默认保留 {{.Body.Keep}} 份。备份含机器人地址和口令哈希，文件权限是 0600。</p>
+  <form method="post" action="/backups">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">立即备份</button>
+  </form>
+</section>
+
+{{if .Body.Files}}
+<div class="table-wrap">
+<table>
+  <thead><tr><th>文件</th><th>时间</th><th>大小</th><th></th></tr></thead>
+  <tbody>
+    {{range .Body.Files}}
+    <tr>
+      <td class="mono">{{.Name}}</td>
+      <td class="mono">{{.When}}</td>
+      <td>{{.Size}}</td>
+      <td><a href="/backups/{{.Name}}">下载</a></td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+{{else}}
+<p class="muted">还没有备份文件。</p>
+{{end}}
+
+<section class="card">
+  <h2>从文件恢复</h2>
+  <p>恢复前会先自动做一份当前库的 pre-restore 备份。恢复后需要重新登录。确认框请输入 <code>RESTORE</code>。</p>
+  <form method="post" action="/backups/restore" enctype="multipart/form-data" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>数据库文件<input type="file" name="file" accept=".db,application/octet-stream" required></label>
+    <label>确认<input name="confirm" autocomplete="off" placeholder="RESTORE"></label>
+    <button type="submit" class="danger">恢复</button>
+  </form>
+</section>
+{{end}}

@@ -1,0 +1,57 @@
+{{define "result"}}
+<section class="facts">
+  <div><span>检测时间</span><b>{{.Checked}}</b></div>
+  <div><span>到期</span><b>{{.Days}}</b><small>{{.Expiry}}</small></div>
+  <div><span>主体</span><b>{{.Subject}}</b></div>
+  <div><span>颁发者</span><b>{{.Issuer}}</b></div>
+  <div><span>协议</span><b>{{.TLS}}</b><small>{{.Cipher}}</small></div>
+  <div><span>密钥交换</span><b class="mono">{{.Group}}</b><small>{{if .ALPN}}ALPN {{.ALPN}}{{else}}无 ALPN{{end}}{{if .OCSP}} · 有 OCSP Stapling{{end}}</small></div>
+  <div><span>信任库</span><b>{{if .Verified}}验证通过{{else}}未通过{{end}}</b></div>
+</section>
+{{if .FP}}<p class="fp">SHA-256 {{.FP}}</p>{{end}}
+{{if .Error}}<p class="banner bad">{{.Error}}</p>{{end}}
+{{if .Verify}}<p class="verify">信任库：{{.Verify}}</p>{{end}}
+
+{{if .Findings}}
+<h2>需要处理</h2>
+<div class="findings">
+  {{range .Findings}}
+  <article class="finding {{.Severity}}">
+    <h3>{{.Title}}</h3>
+    <p>{{.Detail}}</p>
+    {{if .Action}}<p class="action">处理：{{.Action}}</p>{{end}}
+  </article>
+  {{end}}
+</div>
+{{end}}
+
+{{if .Certs}}
+<h2>证书链</h2>
+<ol class="chain">
+  {{range .Certs}}
+  <li class="{{.Class}}">
+    <div class="role">{{.Role}} · {{.Source}}</div>
+    <h3>{{.Subject}}</h3>
+    <p>颁发者 {{.Issuer}}</p>
+    <p>{{.Key}} · {{.Sig}}</p>
+    <p>有效期 {{.Window}}</p>
+    {{if .Names}}<p>名称 {{.Names}}</p>{{end}}
+    <p class="mono fp">{{.FP}}</p>
+  </li>
+  {{end}}
+</ol>
+{{end}}
+
+{{if .Infos}}
+<h2>建议和观察</h2>
+<div class="findings">
+  {{range .Infos}}
+  <article class="finding info">
+    <h3>{{.Title}}</h3>
+    <p>{{.Detail}}</p>
+    {{if .Action}}<p class="action">处理：{{.Action}}</p>{{end}}
+  </article>
+  {{end}}
+</div>
+{{end}}
+{{end}}

@@ -1,0 +1,57 @@
+{{define "content"}}
+<section class="detail-head">
+  <div>
+    <p class="eyebrow">{{.Body.Addr}}</p>
+    <h1><span class="pill {{.Body.Status}}">{{.Body.StatusText}}</span></h1>
+    {{if .Body.Note}}<p>{{.Body.Note}}</p>{{end}}
+  </div>
+  <form method="post" action="/domains/{{.Body.ID}}/check">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">立即检测</button>
+  </form>
+</section>
+
+{{if .Body.HasCheck}}
+{{if .Body.Kept}}
+<p class="banner bad">最近一次检测失败（{{.Body.FailAt}}，连续 {{.Body.FailStreak}} 次）{{if .Body.KeptError}}：{{.Body.KeptError}}{{end}}。下面仍是 {{.Body.KeptFrom}} 检测成功的结果。</p>
+{{end}}
+{{template "result" .Body}}
+{{else}}
+<section class="card"><p>还没有检测记录。点「立即检测」开始。</p></section>
+{{end}}
+
+<section class="card">
+  <h2>备注和启停</h2>
+  <form method="post" action="/domains/{{.Body.ID}}" class="inline">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>备注 <input name="note" maxlength="200" value="{{.Body.Note}}"></label>
+    <label class="check"><input type="checkbox" name="enabled" value="1" {{if .Body.Enabled}}checked{{end}}> 参与定时检测</label>
+    <button type="submit">保存</button>
+  </form>
+  <form method="post" action="/domains/{{.Body.ID}}/delete" class="danger-form" onsubmit="return confirm('删除这个域名及其检测记录？')">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="danger">删除</button>
+  </form>
+</section>
+
+{{if .Body.History}}
+<h2>最近检测</h2>
+<div class="table-wrap">
+<table>
+  <thead><tr><th>时间</th><th>状态</th><th>当时剩余</th><th>协议</th><th>指纹前缀</th><th>错误</th></tr></thead>
+  <tbody>
+    {{range .Body.History}}
+    <tr>
+      <td class="mono">{{.When}}</td>
+      <td><span class="pill {{.Status}}">{{.StatusText}}</span></td>
+      <td>{{.Days}}</td>
+      <td class="mono">{{.Proto}}</td>
+      <td class="mono">{{.FP}}</td>
+      <td>{{.Error}}</td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+{{end}}

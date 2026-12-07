@@ -1,0 +1,21 @@
+{{define "content"}}
+<h1>通知记录</h1>
+{{if not .Body.Items}}
+<p class="muted">还没有发送记录。在设置里保存企业微信机器人并发送测试后，会出现在这里。</p>
+{{else}}
+<div class="notes">
+  {{range .Body.Items}}
+  <article class="card">
+    <header>
+      <b>{{.Kind}}</b>
+      <span class="pill {{if .OK}}ok{{else}}error{{end}}">{{.Result}}</span>
+      <span class="muted">{{.Host}}</span>
+      <span class="mono muted">{{.When}}</span>
+    </header>
+    <h2>{{.Title}}</h2>
+    <pre>{{.Body}}</pre>
+  </article>
+  {{end}}
+</div>
+{{end}}
+{{end}}

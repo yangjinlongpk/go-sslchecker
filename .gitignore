@@ -1,0 +1,5 @@
+/go-sslchecker
+/data/
+*.db
+*.db-wal
+*.db-shm

@@ -1,0 +1,80 @@
+{{define "content"}}
+<section class="card">
+  <h1>检测和通知</h1>
+  <p class="muted">当前监听 {{.Body.Addr}}。修改监听地址需要改启动参数并重启。</p>
+  <form method="post" action="/settings" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <div class="grid">
+      <label>检测间隔（分钟）<input name="interval" inputmode="numeric" value="{{.Body.Interval}}"></label>
+      <label>警告阈值（天）<input name="warn" inputmode="numeric" value="{{.Body.Warn}}"></label>
+      <label>严重阈值（天）<input name="crit" inputmode="numeric" value="{{.Body.Crit}}"></label>
+      <label>重复提醒（小时）<input name="remind" inputmode="numeric" value="{{.Body.Remind}}"></label>
+      <label>每日备份时刻<input name="hour" inputmode="numeric" value="{{.Body.Hour}}"></label>
+      <label>保留备份份数<input name="keep" inputmode="numeric" value="{{.Body.Keep}}"></label>
+    </div>
+    <label class="check"><input type="checkbox" name="recovery" value="1" {{if .Body.Recovery}}checked{{end}}> 恢复正常时也发企业微信</label>
+    <label>企业微信机器人 Webhook
+      <input name="webhook" autocomplete="off" placeholder="{{if .Body.HasWebhook}}留空则保持 {{.Body.WebhookMask}}{{else}}https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...{{end}}">
+    </label>
+    <p class="muted">只接受 qyapi.weixin.qq.com 的官方机器人地址。在企业微信群里添加群机器人后复制该地址。数据库和备份里含有这个地址，请限制文件权限。</p>
+    <button type="submit">保存设置</button>
+  </form>
+  <div class="row-actions">
+    <form method="post" action="/settings/webhook-test">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="ghost">发送测试消息</button>
+    </form>
+    {{if .Body.HasWebhook}}
+    <form method="post" action="/settings/webhook-clear">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <button type="submit" class="ghost">清除机器人地址</button>
+    </form>
+    {{end}}
+  </div>
+</section>
+
+<section class="card">
+  <h2>管理员口令</h2>
+  <form method="post" action="/settings/password" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .Body.HasPassword}}
+    <label>当前口令<input type="password" name="current" autocomplete="current-password" required></label>
+    {{end}}
+    <label>新口令<input type="password" name="password" autocomplete="new-password" required minlength="8"></label>
+    <button type="submit">{{if .Body.HasPassword}}修改口令{{else}}设置口令{{end}}</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>MFA</h2>
+  <p class="muted">可选。开启后，登录除了口令和图片验证码，还要填写验证器里的 6 位动态码。密钥保存在本机数据库。</p>
+  {{if .Body.MFAEnabled}}
+  <p>MFA 已开启。</p>
+  <form method="post" action="/settings/mfa/disable" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>当前口令<input type="password" name="current" autocomplete="current-password" required></label>
+    <label>动态验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button type="submit" class="ghost">关闭 MFA</button>
+  </form>
+  {{else if .Body.MFAPending}}
+  <p>把下面的密钥加到验证器，再输入当前动态码。确认之前 MFA 不会生效。</p>
+  <p><code class="mfa-secret">{{.Body.MFAPending}}</code></p>
+  <p class="secret">{{.Body.OTPAuth}}</p>
+  <form method="post" action="/settings/mfa/enable" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>动态验证码<input name="otp" inputmode="numeric" autocomplete="one-time-code" required></label>
+    <button type="submit">确认开启</button>
+  </form>
+  <form method="post" action="/settings/mfa/cancel">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit" class="ghost">取消</button>
+  </form>
+  {{else}}
+  <form method="post" action="/settings/mfa/begin">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button type="submit">准备开启 MFA</button>
+  </form>
+  {{end}}
+</section>
+{{end}}
+

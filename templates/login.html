@@ -1,0 +1,22 @@
+{{define "content"}}
+<section class="card narrow">
+  <h1>登录</h1>
+  <form method="post" action="/login" class="stack">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>口令
+      <input type="password" name="password" autocomplete="current-password" required>
+    </label>
+    {{if .Body.MFA}}
+    <label>动态验证码
+      <input name="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required>
+    </label>
+    {{end}}
+    <label>验证码
+      <span class="captcha"><img src="/login/captcha" alt="验证码" width="168" height="56"></span>
+      <input name="captcha" autocomplete="off" autocapitalize="characters" required>
+    </label>
+    <button type="submit">进入</button>
+  </form>
+  <p class="muted">看不清验证码时刷新页面。忘记口令用 <code>-password</code> 和 <code>-apply</code>，丢失 MFA 用 <code>-reset-mfa</code>。</p>
+</section>
+{{end}}
