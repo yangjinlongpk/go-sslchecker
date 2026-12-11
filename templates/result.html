@@ -1,6 +1,7 @@
 {{define "result"}}
 <section class="facts">
   <div><span>检测时间</span><b>{{.Checked}}</b></div>
+  <div><span>解析 IP</span><b class="mono ips">{{.IPs}}</b></div>
   <div><span>到期</span><b>{{.Days}}</b><small>{{.Expiry}}</small></div>
   <div><span>主体</span><b>{{.Subject}}</b></div>
   <div><span>颁发者</span><b>{{.Issuer}}</b></div>

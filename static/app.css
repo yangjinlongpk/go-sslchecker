@@ -75,6 +75,8 @@ main.wide, footer.wide { max-width: none; width: 100%; }
   padding: 0.7rem 0.9rem;
   border-radius: 8px;
 }
+.flash.bad { background: var(--red-soft); border-color: #f3c1bc; color: var(--red); }
+button:disabled { opacity: 0.55; cursor: progress; }
 .notice { background: #f8f1dc; border-color: #ead7a4; }
 .card, .finding, .notes article {
   background: var(--card);
@@ -148,7 +150,7 @@ input, textarea {
   padding: 0.45rem 0.55rem;
 }
 .stack { display: flex; flex-direction: column; gap: 0.8rem; }
-.captcha img { display: block; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.captcha img { display: block; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
 .mfa-secret, .secret {
   display: block;
   font-family: ui-monospace, monospace;
@@ -164,7 +166,9 @@ input, textarea {
 .facts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0.7rem; margin: 1rem 0; }
 .facts div { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 0.7rem 0.8rem; }
 .facts span { display: block; color: var(--muted); font-size: 0.78rem; }
+.facts b { overflow-wrap: anywhere; }
 .facts small { display: block; color: var(--muted); }
+.ips { white-space: pre-line; }
 .detail-head { display: flex; justify-content: space-between; gap: 1rem; align-items: start; }
 .eyebrow { margin: 0; color: var(--muted); font-family: ui-monospace, monospace; }
 .findings { display: grid; gap: 0.7rem; }

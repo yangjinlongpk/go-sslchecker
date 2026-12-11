@@ -1,4 +1,9 @@
 {{define "layout"}}
+{{if .Partial}}
+{{if .Flash}}<p class="flash">{{.Flash}}</p>{{end}}
+{{if and .Authed .Open}}<p class="notice">当前没有口令，并且只监听本机。要对外部提供页面，请先在设置里创建口令，再用 -addr 重新启动。</p>{{end}}
+{{template "content" .}}
+{{else}}
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -7,6 +12,7 @@
 <meta name="robots" content="noindex">
 <title>{{.Title}} · go-sslchecker</title>
 <link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
 </head>
 <body>
 <header class="top">
@@ -44,4 +50,5 @@
 </footer>
 </body>
 </html>
+{{end}}
 {{end}}

@@ -122,6 +122,8 @@ CREATE TABLE IF NOT EXISTS domains (
   last_notify_at TEXT NOT NULL DEFAULT '',
   last_notify_sig TEXT NOT NULL DEFAULT '',
   fail_streak INTEGER NOT NULL DEFAULT 0,
+  last_ips TEXT NOT NULL DEFAULT '',
+  last_peer TEXT NOT NULL DEFAULT '',
   UNIQUE(host, port)
 );
 CREATE TABLE IF NOT EXISTS checks (
@@ -144,7 +146,9 @@ CREATE TABLE IF NOT EXISTS checks (
   subject TEXT NOT NULL DEFAULT '',
   issuer TEXT NOT NULL DEFAULT '',
   chain_json TEXT NOT NULL DEFAULT '[]',
-  findings_json TEXT NOT NULL DEFAULT '[]'
+  findings_json TEXT NOT NULL DEFAULT '[]',
+  resolved_ips TEXT NOT NULL DEFAULT '',
+  peer_ip TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_checks_domain ON checks(domain_id, id DESC);
 CREATE TABLE IF NOT EXISTS notifications (
@@ -162,7 +166,19 @@ CREATE TABLE IF NOT EXISTS notifications (
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
 	}
-	if err := s.ensureFailStreak(); err != nil {
+	if err := s.ensureColumn("domains", "fail_streak", `ALTER TABLE domains ADD COLUMN fail_streak INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("domains", "last_ips", `ALTER TABLE domains ADD COLUMN last_ips TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("domains", "last_peer", `ALTER TABLE domains ADD COLUMN last_peer TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("checks", "resolved_ips", `ALTER TABLE checks ADD COLUMN resolved_ips TEXT NOT NULL DEFAULT ''`); err != nil {
+		return err
+	}
+	if err := s.ensureColumn("checks", "peer_ip", `ALTER TABLE checks ADD COLUMN peer_ip TEXT NOT NULL DEFAULT ''`); err != nil {
 		return err
 	}
 	def := defaultSettings()
@@ -201,21 +217,22 @@ CREATE TABLE IF NOT EXISTS notifications (
 	return nil
 }
 
-func (s *Store) ensureFailStreak() error {
-	rows, err := s.db.Query(`PRAGMA table_info(domains)`)
+// table is a fixed identifier from migrate, never request data.
+func (s *Store) ensureColumn(table, name, alter string) error {
+	rows, err := s.db.Query(`PRAGMA table_info(` + table + `)`)
 	if err != nil {
 		return err
 	}
 	found := false
 	for rows.Next() {
 		var cid, notnull, pk int
-		var name, ctype string
+		var col, ctype string
 		var dflt sql.NullString
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+		if err := rows.Scan(&cid, &col, &ctype, &notnull, &dflt, &pk); err != nil {
 			rows.Close()
 			return err
 		}
-		if name == "fail_streak" {
+		if col == name {
 			found = true
 		}
 	}
@@ -224,7 +241,7 @@ func (s *Store) ensureFailStreak() error {
 	if err != nil || found {
 		return err
 	}
-	_, err = s.db.Exec(`ALTER TABLE domains ADD COLUMN fail_streak INTEGER NOT NULL DEFAULT 0`)
+	_, err = s.db.Exec(alter)
 	return err
 }
 
@@ -572,24 +589,32 @@ func (s *Store) CommitCheck(id int64, host string, res Result, meta *notifyMeta)
 	}
 	streak := nextFailStreak(prevStreak, res.Status)
 	keepSuccess := res.Status == statusError && (prevStatus == statusOK || prevStatus == statusWarn || prevStatus == statusCrit)
+	ips := joinIPs(res.ResolvedIPs)
 	_, err = tx.Exec(`INSERT INTO checks(
 		domain_id, checked_at, status, error, tls_version, cipher, alpn, group_name, hybrid, ocsp_stapled,
-		verified, verify_error, days_left, not_after, fingerprint, subject, issuer, chain_json, findings_json
-	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		verified, verify_error, days_left, not_after, fingerprint, subject, issuer, chain_json, findings_json,
+		resolved_ips, peer_ip
+	) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id, checked, res.Status, res.Error, res.TLSVersion, res.Cipher, res.ALPN, res.Group, boolInt(res.Hybrid), boolInt(res.OCSPStapled),
-		boolInt(res.Verified), res.VerifyError, days, notAfter, res.Fingerprint, res.Subject, res.Issuer, string(chain), string(findings))
+		boolInt(res.Verified), res.VerifyError, days, notAfter, res.Fingerprint, res.Subject, res.Issuer, string(chain), string(findings),
+		ips, res.PeerIP)
 	if err != nil {
 		return err
 	}
 	if keepSuccess {
-		_, err = tx.Exec(`UPDATE domains SET last_checked_at=?, last_error=?, fail_streak=?, updated_at=? WHERE id=?`,
-			checked, res.Error, streak, checked, id)
+		if ips != "" {
+			_, err = tx.Exec(`UPDATE domains SET last_checked_at=?, last_error=?, fail_streak=?, last_ips=?, last_peer=?, updated_at=? WHERE id=?`,
+				checked, res.Error, streak, ips, res.PeerIP, checked, id)
+		} else {
+			_, err = tx.Exec(`UPDATE domains SET last_checked_at=?, last_error=?, fail_streak=?, updated_at=? WHERE id=?`,
+				checked, res.Error, streak, checked, id)
+		}
 	} else {
 		_, err = tx.Exec(`UPDATE domains SET
 			last_status=?, last_checked_at=?, last_not_after=?, last_days_left=?, last_fingerprint=?,
-			last_issuer=?, last_error=?, last_flags=?, last_tls=?, last_group=?, fail_streak=?, updated_at=?
+			last_issuer=?, last_error=?, last_flags=?, last_tls=?, last_group=?, fail_streak=?, last_ips=?, last_peer=?, updated_at=?
 			WHERE id=?`,
-			res.Status, checked, notAfter, days, res.Fingerprint, res.Issuer, res.Error, flags, res.TLSVersion, res.Group, streak, checked, id)
+			res.Status, checked, notAfter, days, res.Fingerprint, res.Issuer, res.Error, flags, res.TLSVersion, res.Group, streak, ips, res.PeerIP, checked, id)
 	}
 	if err != nil {
 		return err
@@ -631,9 +656,7 @@ func (s *Store) LatestSuccess(domainID int64) (CheckRow, bool, error) {
 func (s *Store) latestCheck(domainID int64, excludeStatus string) (CheckRow, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	query := `SELECT id, checked_at, status, error, tls_version, cipher, alpn, group_name, hybrid, ocsp_stapled,
-		verified, verify_error, days_left, not_after, fingerprint, subject, issuer, chain_json, findings_json
-		FROM checks WHERE domain_id=?`
+	query := `SELECT ` + checkCols + ` FROM checks WHERE domain_id=?`
 	args := []any{domainID}
 	if excludeStatus != "" {
 		query += ` AND status != ?`
@@ -654,9 +677,7 @@ func (s *Store) latestCheck(domainID int64, excludeStatus string) (CheckRow, boo
 func (s *Store) History(domainID int64, limit int) ([]CheckRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	rows, err := s.db.Query(`SELECT id, checked_at, status, error, tls_version, cipher, alpn, group_name, hybrid, ocsp_stapled,
-		verified, verify_error, days_left, not_after, fingerprint, subject, issuer, chain_json, findings_json
-		FROM checks WHERE domain_id=? ORDER BY id DESC LIMIT ?`, domainID, limit)
+	rows, err := s.db.Query(`SELECT `+checkCols+` FROM checks WHERE domain_id=? ORDER BY id DESC LIMIT ?`, domainID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -713,7 +734,10 @@ func (s *Store) AddNotification(n Notification) error {
 }
 
 const domainCols = `id, host, port, enabled, note, created_at, updated_at, last_status, last_checked_at, last_not_after,
-last_days_left, last_fingerprint, last_issuer, last_error, last_flags, last_tls, last_group, last_notify_at, last_notify_sig, fail_streak`
+last_days_left, last_fingerprint, last_issuer, last_error, last_flags, last_tls, last_group, last_notify_at, last_notify_sig, fail_streak, last_ips, last_peer`
+
+const checkCols = `id, checked_at, status, error, tls_version, cipher, alpn, group_name, hybrid, ocsp_stapled,
+verified, verify_error, days_left, not_after, fingerprint, subject, issuer, chain_json, findings_json, resolved_ips, peer_ip`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -725,7 +749,7 @@ func scanDomain(row scanner) (Domain, error) {
 	var created, updated, checked, notAfter, notify string
 	var days sql.NullInt64
 	err := row.Scan(&d.ID, &d.Host, &d.Port, &enabled, &d.Note, &created, &updated, &d.LastStatus, &checked, &notAfter,
-		&days, &d.LastFingerprint, &d.LastIssuer, &d.LastError, &d.LastFlags, &d.LastTLS, &d.LastGroup, &notify, &d.LastNotifySig, &d.FailStreak)
+		&days, &d.LastFingerprint, &d.LastIssuer, &d.LastError, &d.LastFlags, &d.LastTLS, &d.LastGroup, &notify, &d.LastNotifySig, &d.FailStreak, &d.LastIPs, &d.LastPeer)
 	if err != nil {
 		return Domain{}, err
 	}
@@ -744,11 +768,11 @@ func scanDomain(row scanner) (Domain, error) {
 
 func scanCheck(row scanner) (CheckRow, error) {
 	var c CheckRow
-	var checked, notAfter, chain, findings string
+	var checked, notAfter, chain, findings, resolved string
 	var hybrid, ocsp, verified int
 	var days sql.NullInt64
 	err := row.Scan(&c.ID, &checked, &c.Status, &c.Error, &c.TLSVersion, &c.Cipher, &c.ALPN, &c.Group, &hybrid, &ocsp,
-		&verified, &c.VerifyError, &days, &notAfter, &c.Fingerprint, &c.Subject, &c.Issuer, &chain, &findings)
+		&verified, &c.VerifyError, &days, &notAfter, &c.Fingerprint, &c.Subject, &c.Issuer, &chain, &findings, &resolved, &c.PeerIP)
 	if err != nil {
 		return CheckRow{}, err
 	}
@@ -767,7 +791,29 @@ func scanCheck(row scanner) (CheckRow, error) {
 	if findings != "" {
 		_ = json.Unmarshal([]byte(findings), &c.Findings)
 	}
+	c.ResolvedIPs = splitIPs(resolved)
 	return c, nil
+}
+
+func joinIPs(ips []string) string {
+	if len(ips) > 32 {
+		ips = ips[:32]
+	}
+	return strings.Join(ips, ",")
+}
+
+func splitIPs(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func flagList(res Result) string {

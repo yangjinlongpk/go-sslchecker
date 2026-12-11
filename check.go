@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -10,10 +11,16 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// lookupIPAddr is replaced in tests. Production uses the system resolver.
+var lookupIPAddr = func(ctx context.Context, host string) ([]net.IPAddr, error) {
+	return net.DefaultResolver.LookupIPAddr(ctx, host)
+}
 
 func CheckHost(ctx context.Context, host string, port int, now time.Time, warnDays, critDays int, prevFingerprint string) Result {
 	return checkHost(ctx, host, port, now, warnDays, critDays, prevFingerprint, nil)
@@ -27,10 +34,16 @@ func checkHost(ctx context.Context, host string, port int, now time.Time, warnDa
 		CritDays:        critDays,
 		PrevFingerprint: prevFingerprint,
 	}
-	state, presented, err := dialTLS(ctx, host, port)
+	ips := resolveHostIPs(ctx, host)
+	state, presented, peer, err := dialTLS(ctx, host, port)
+	finish := func(res Result) Result {
+		res.ResolvedIPs = ips
+		res.PeerIP = peer
+		return res
+	}
 	if err != nil {
 		in.DialError = err.Error()
-		return Analyze(in)
+		return finish(Analyze(in))
 	}
 	in.Presented = presented
 	in.TLSVersion = tlsVersionName(state.Version)
@@ -39,7 +52,7 @@ func checkHost(ctx context.Context, host string, port int, now time.Time, warnDa
 	in.Group, in.Hybrid = groupName(state.CurveID)
 	in.OCSP = len(state.OCSPResponse) > 0
 	if len(presented) == 0 {
-		return Analyze(in)
+		return finish(Analyze(in))
 	}
 	leaf := presented[0]
 	in.HostnameOK = leaf.VerifyHostname(host) == nil
@@ -49,16 +62,63 @@ func checkHost(ctx context.Context, host string, port int, now time.Time, warnDa
 	if verifyErr != nil {
 		in.VerifyError = verifyErr.Error()
 	}
-	return Analyze(in)
+	return finish(Analyze(in))
 }
 
-func dialTLS(ctx context.Context, host string, port int) (tls.ConnectionState, []*x509.Certificate, error) {
+func resolveHostIPs(ctx context.Context, host string) []string {
+	if ip := net.ParseIP(host); ip != nil {
+		return []string{ip.String()}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	addrs, err := lookupIPAddr(ctx, host)
+	if err != nil {
+		return nil
+	}
+	return normalizeIPAddrs(addrs)
+}
+
+func normalizeIPAddrs(addrs []net.IPAddr) []string {
+	seen := map[string]struct{}{}
+	var out []string
+	for _, a := range addrs {
+		if len(a.IP) == 0 {
+			continue
+		}
+		s := a.IP.String()
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return ipLess(out[i], out[j]) })
+	if len(out) > 32 {
+		out = out[:32]
+	}
+	return out
+}
+
+func ipLess(a, b string) bool {
+	ia, ib := net.ParseIP(a), net.ParseIP(b)
+	if ia == nil || ib == nil {
+		return a < b
+	}
+	a4, b4 := ia.To4() != nil, ib.To4() != nil
+	if a4 != b4 {
+		return a4
+	}
+	return bytes.Compare(ia.To16(), ib.To16()) < 0
+}
+
+func dialTLS(ctx context.Context, host string, port int) (tls.ConnectionState, []*x509.Certificate, string, error) {
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	raw, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return tls.ConnectionState{}, nil, fmt.Errorf("连接 %s 失败: %w", addr, err)
+		return tls.ConnectionState{}, nil, "", fmt.Errorf("连接 %s 失败: %w", addr, err)
 	}
+	peer := connPeerIP(raw)
 	cfg := &tls.Config{
 		MinVersion: tls.VersionTLS10,
 		// 证书无效时仍要读出链和公钥，验证放在 dial 之后。
@@ -71,10 +131,25 @@ func dialTLS(ctx context.Context, host string, port int) (tls.ConnectionState, [
 	conn := tls.Client(raw, cfg)
 	defer conn.Close()
 	if err := conn.HandshakeContext(ctx); err != nil {
-		return tls.ConnectionState{}, nil, fmt.Errorf("TLS 握手失败: %w", err)
+		return tls.ConnectionState{}, nil, peer, fmt.Errorf("TLS 握手失败: %w", err)
 	}
 	state := conn.ConnectionState()
-	return state, state.PeerCertificates, nil
+	return state, state.PeerCertificates, peer, nil
+}
+
+func connPeerIP(c net.Conn) string {
+	if c == nil || c.RemoteAddr() == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(c.RemoteAddr().String())
+	if err != nil {
+		return ""
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return ""
+	}
+	return ip.String()
 }
 
 func verifyChain(ctx context.Context, leaf *x509.Certificate, intermediates []*x509.Certificate, now time.Time, roots *x509.CertPool) ([]*x509.Certificate, error, bool) {

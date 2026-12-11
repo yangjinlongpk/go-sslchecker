@@ -27,6 +27,7 @@
   <thead>
     <tr>
       <th>域名</th>
+      <th>解析 IP</th>
       <th>状态</th>
       <th>剩余</th>
       <th>到期 (UTC)</th>
@@ -44,6 +45,7 @@
         {{if .Note}}<div class="muted">{{.Note}}</div>{{end}}
         {{range .Badges}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}
       </td>
+      <td class="mono ips">{{.IPs}}</td>
       <td class="act"><span class="pill {{.Status}}">{{.StatusText}}</span></td>
       <td class="act">{{.Days}}</td>
       <td class="mono act">{{.Expiry}}</td>

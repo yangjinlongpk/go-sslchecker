@@ -18,6 +18,7 @@ type page struct {
 	Open        bool
 	Authed      bool
 	HasPassword bool
+	Partial     bool
 	Body        any
 }
 
@@ -38,6 +39,7 @@ type rowView struct {
 	Proto      string
 	Checked    string
 	Badges     []badgeView
+	IPs        string
 }
 
 type dashView struct {
@@ -105,6 +107,7 @@ type detailView struct {
 	KeptFrom   string
 	FailAt     string
 	FailStreak int
+	IPs        string
 }
 
 type probePage struct {
@@ -251,6 +254,7 @@ func (a *App) dashBody() (dashView, error) {
 			Proto:      proto,
 			Checked:    a.sh(d.LastCheckedAt),
 			Badges:     streakBadges(badges(flags), d.FailStreak),
+			IPs:        formatResolved(splitIPs(d.LastIPs), d.LastPeer),
 		})
 	}
 	return view, nil
@@ -298,6 +302,9 @@ func (a *App) detailBody(d Domain) (detailView, error) {
 		return view, nil
 	}
 	a.applyCheck(&view, shown)
+	if d.LastIPs != "" || d.LastPeer != "" {
+		view.IPs = formatResolved(splitIPs(d.LastIPs), d.LastPeer)
+	}
 	if kept {
 		view.Kept = true
 		view.KeptError = latest.Error
@@ -346,6 +353,8 @@ func (a *App) probeResult(host string, port int, res Result) detailView {
 		Issuer:      res.Issuer,
 		Chain:       res.Certs,
 		Findings:    res.Findings,
+		ResolvedIPs: res.ResolvedIPs,
+		PeerIP:      res.PeerIP,
 	})
 	return view
 }
@@ -365,6 +374,7 @@ func (a *App) applyCheck(view *detailView, row CheckRow) {
 	view.Error = row.Error
 	view.Verify = row.VerifyError
 	view.FP = row.Fingerprint
+	view.IPs = formatResolved(row.ResolvedIPs, row.PeerIP)
 	if !row.NotAfter.IsZero() {
 		view.Expiry = row.NotAfter.UTC().Format("2006-01-02 15:04 UTC") + " / " + a.sh(row.NotAfter)
 		view.Days = expiryLabel(now, row.NotAfter)
@@ -465,6 +475,32 @@ func (a *App) backupBody(keep int) (backupView, error) {
 		})
 	}
 	return view, nil
+}
+
+// formatResolved lists DNS answers, with the address used by the last connection first.
+func formatResolved(ips []string, peer string) string {
+	ordered := orderPeerFirst(ips, peer)
+	if len(ordered) == 0 {
+		return "—"
+	}
+	if peer != "" && len(ordered) > 1 && ordered[0] == peer {
+		ordered[0] = peer + "（最近）"
+	}
+	return strings.Join(ordered, "\n")
+}
+
+func orderPeerFirst(ips []string, peer string) []string {
+	rest := make([]string, 0, len(ips)+1)
+	for _, ip := range ips {
+		if peer != "" && ip == peer {
+			continue
+		}
+		rest = append(rest, ip)
+	}
+	if peer == "" {
+		return rest
+	}
+	return append([]string{peer}, rest...)
 }
 
 func splitFlags(s string) map[string]bool {

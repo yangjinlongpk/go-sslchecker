@@ -83,6 +83,8 @@ type Result struct {
 	Findings     []Finding    `json:"findings,omitempty"`
 	CheckedAt    time.Time    `json:"checked_at"`
 	AIARecovered bool         `json:"aia_recovered"`
+	ResolvedIPs  []string     `json:"resolved_ips,omitempty"`
+	PeerIP       string       `json:"peer_ip,omitempty"`
 }
 
 type Domain struct {
@@ -106,6 +108,8 @@ type Domain struct {
 	LastNotifyAt    time.Time
 	LastNotifySig   string
 	FailStreak      int
+	LastIPs         string
+	LastPeer        string
 }
 
 type Settings struct {
@@ -157,6 +161,8 @@ type CheckRow struct {
 	Issuer      string
 	Chain       []StoredCert
 	Findings    []Finding
+	ResolvedIPs []string
+	PeerIP      string
 }
 
 type Notification struct {

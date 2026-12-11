@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
@@ -17,7 +19,7 @@ import (
 	"time"
 )
 
-//go:embed templates/*.html static/app.css
+//go:embed templates/*.html static/app.css static/app.js
 var assetFS embed.FS
 
 func (a *App) routes() http.Handler {
@@ -30,6 +32,7 @@ func (a *App) routes() http.Handler {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("GET /static/app.css", a.handleCSS)
+	mux.HandleFunc("GET /static/app.js", a.handleJS)
 	mux.HandleFunc("GET /login", a.handleLogin)
 	mux.HandleFunc("GET /login/captcha", a.handleCaptcha)
 	mux.HandleFunc("POST /login", a.handleLoginPost)
@@ -86,11 +89,15 @@ func (a *App) guard(next http.HandlerFunc) http.HandlerFunc {
 		}
 		s := a.loadSession(w, r)
 		if !a.authorized(s) {
+			dest := "/login"
 			if s.Must {
-				http.Redirect(w, r, "/account/password", http.StatusSeeOther)
+				dest = "/account/password"
+			}
+			if wantsAsync(r) || partialRequest(r) {
+				writeJSON(w, http.StatusUnauthorized, asyncBody{OK: false, Message: "请重新登录", Location: dest})
 				return
 			}
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
+			http.Redirect(w, r, dest, http.StatusSeeOther)
 			return
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), ctxKey{}, s)))
@@ -114,20 +121,27 @@ func (a *App) view(w http.ResponseWriter, r *http.Request, title, nav string) pa
 		Open:        a.passwordHashNow() == "",
 		Authed:      true,
 		HasPassword: a.passwordHashNow() != "",
+		Partial:     partialRequest(r),
 	}
 }
 
 func (a *App) render(w http.ResponseWriter, name string, p page) {
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	t, err := template.New(name).ParseFS(assetFS, "templates/layout.html", "templates/result.html", "templates/"+name)
-	if err != nil {
-		log.Printf("解析页面 %s: %v", name, err)
+	var buf bytes.Buffer
+	if err := a.execute(&buf, name, p); err != nil {
+		log.Printf("渲染 %s: %v", name, err)
 		http.Error(w, "页面无法显示", http.StatusInternalServerError)
 		return
 	}
-	if err := t.ExecuteTemplate(w, "layout", p); err != nil {
-		log.Printf("渲染 %s: %v", name, err)
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (a *App) execute(w io.Writer, name string, p page) error {
+	t, err := template.New(name).ParseFS(assetFS, "templates/layout.html", "templates/result.html", "templates/"+name)
+	if err != nil {
+		return err
 	}
+	return t.ExecuteTemplate(w, "layout", p)
 }
 
 func (a *App) postOK(w http.ResponseWriter, r *http.Request) bool {
@@ -139,17 +153,71 @@ func (a *App) postOK(w http.ResponseWriter, r *http.Request) bool {
 }
 
 func (a *App) redirect(w http.ResponseWriter, r *http.Request, path, flash string) {
-	if flash != "" {
-		http.SetCookie(w, &http.Cookie{
-			Name:     "sslchecker_flash",
-			Value:    url.QueryEscape(flash),
-			Path:     "/",
-			MaxAge:   120,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-		})
+	a.redirectCSRF(w, r, path, flash, "")
+}
+
+func (a *App) redirectCSRF(w http.ResponseWriter, r *http.Request, path, flash, csrf string) {
+	if wantsAsync(r) {
+		a.writeAsync(w, r, path, flash, csrf, "")
+		return
 	}
+	setFlash(w, flash)
 	http.Redirect(w, r, path, http.StatusSeeOther)
+}
+
+func setFlash(w http.ResponseWriter, flash string) {
+	if flash == "" {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     "sslchecker_flash",
+		Value:    url.QueryEscape(flash),
+		Path:     "/",
+		MaxAge:   120,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+type asyncBody struct {
+	OK       bool   `json:"ok"`
+	Message  string `json:"message,omitempty"`
+	Location string `json:"location,omitempty"`
+	CSRF     string `json:"csrf,omitempty"`
+	HTML     string `json:"html,omitempty"`
+}
+
+func wantsAsync(r *http.Request) bool {
+	return r.Header.Get("X-SSL-Async") == "1"
+}
+
+func partialRequest(r *http.Request) bool {
+	return r.Header.Get("X-SSL-Partial") == "1"
+}
+
+func (a *App) writeAsync(w http.ResponseWriter, r *http.Request, path, flash, csrf, html string) {
+	if csrf == "" {
+		csrf = sessionFrom(r).CSRF
+	}
+	// 跟随后续整页跳转或局部刷新时再显示。局部 HTML 已经包含提示时不再写 cookie。
+	if html == "" {
+		setFlash(w, flash)
+	}
+	writeJSON(w, http.StatusOK, asyncBody{
+		OK:       true,
+		Message:  flash,
+		Location: path,
+		CSRF:     csrf,
+		HTML:     html,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(true)
+	_ = enc.Encode(v)
 }
 
 func takeFlash(w http.ResponseWriter, r *http.Request) string {
@@ -176,6 +244,17 @@ func (a *App) handleCSS(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(b)
 }
 
+func (a *App) handleJS(w http.ResponseWriter, r *http.Request) {
+	b, err := assetFS.ReadFile("static/app.js")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(b)
+}
+
 func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s := a.loadSession(w, r)
 	if s.Must {
@@ -194,6 +273,7 @@ func (a *App) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Flash:   takeFlash(w, r),
 		Version: version,
 		Banner:  policyBanner(time.Now(), a.loc),
+		Partial: partialRequest(r),
 		Body:    loginView{MFA: mfa},
 	}
 	a.render(w, "login.html", p)
@@ -293,6 +373,7 @@ func (a *App) handleAccountPassword(w http.ResponseWriter, r *http.Request) {
 		Flash:   takeFlash(w, r),
 		Version: version,
 		Banner:  policyBanner(time.Now(), a.loc),
+		Partial: partialRequest(r),
 	}
 	a.render(w, "password.html", p)
 }
@@ -431,7 +512,18 @@ func (a *App) handleProbePost(w http.ResponseWriter, r *http.Request) {
 func (a *App) renderProbe(w http.ResponseWriter, r *http.Request, body probePage) {
 	p := a.view(w, r, "单次检测", "check")
 	p.Body = body
-	a.render(w, "check.html", p)
+	if !wantsAsync(r) {
+		a.render(w, "check.html", p)
+		return
+	}
+	p.Partial = true
+	var buf bytes.Buffer
+	if err := a.execute(&buf, "check.html", p); err != nil {
+		log.Printf("渲染单次检测: %v", err)
+		http.Error(w, "页面无法显示", http.StatusInternalServerError)
+		return
+	}
+	a.writeAsync(w, r, "/check", "", p.CSRF, buf.String())
 }
 
 func (a *App) handleNew(w http.ResponseWriter, r *http.Request) {
@@ -670,7 +762,7 @@ func (a *App) handlePassword(w http.ResponseWriter, r *http.Request) {
 	s.CSRF = randHex(16)
 	s.Exp = time.Now().Add(7 * 24 * time.Hour).Unix()
 	a.writeSession(w, s)
-	a.redirect(w, r, "/settings", "口令已更新")
+	a.redirectCSRF(w, r, "/settings", "口令已更新", s.CSRF)
 }
 
 func (a *App) handleMFABegin(w http.ResponseWriter, r *http.Request) {
