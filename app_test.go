@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
@@ -1054,6 +1055,87 @@ func TestAsyncPostStaysOnPage(t *testing.T) {
 	if strings.Contains(partial, "<html") || !strings.Contains(partial, "解析 IP") || !strings.Contains(partial, host) {
 		t.Fatalf("detail partial:\n%s", partial)
 	}
+}
+
+func TestBrowserFormDataPassesCSRF(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	initial, err := store.EnsureInitialPassword()
+	if err != nil || initial == "" {
+		t.Fatal(err)
+	}
+	app, err := newApp(store, "127.0.0.1:8787", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app.routes())
+	defer srv.Close()
+	client := newClient(t)
+	finishInitialLogin(t, app, client, srv.URL, initial, "correct-horse")
+
+	checkPage := getOK(t, client, srv.URL+"/check")
+	status, raw := postMultipart(t, client, srv.URL+"/check", map[string]string{
+		"csrf": csrfToken(t, checkPage),
+		"host": "https://example.com",
+		"port": "443",
+	})
+	if status != 200 {
+		t.Fatalf("multipart check %d %s", status, raw)
+	}
+	var payload asyncBody
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("payload %s", raw)
+	}
+	if !strings.Contains(payload.HTML, "不要写协议") {
+		t.Fatalf("host was not read from the multipart body: %s", payload.HTML)
+	}
+
+	home := getOK(t, client, srv.URL+"/")
+	status, raw = postMultipart(t, client, srv.URL+"/scan", map[string]string{
+		"csrf": csrfToken(t, home),
+	})
+	if status != 200 {
+		t.Fatalf("multipart scan %d %s", status, raw)
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil || !strings.Contains(payload.Message, "已开始检测") {
+		t.Fatalf("scan payload %s", raw)
+	}
+
+	status, raw = postMultipart(t, client, srv.URL+"/scan", map[string]string{"csrf": "stale"})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "表单已过期") {
+		t.Fatalf("stale multipart csrf %d %s", status, raw)
+	}
+}
+
+func postMultipart(t *testing.T, client *http.Client, rawURL string, fields map[string]string) (int, []byte) {
+	t.Helper()
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	for k, v := range fields {
+		if err := w.WriteField(k, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequest(http.MethodPost, rawURL, &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	req.Header.Set("X-SSL-Async", "1")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, b
 }
 
 func postAsync(t *testing.T, client *http.Client, rawURL string, form url.Values) (int, asyncBody) {

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash"
+	"mime"
 	"net"
 	"net/http"
 	"strconv"
@@ -164,10 +165,21 @@ func csrfOK(r *http.Request, s session) bool {
 	if s.CSRF == "" {
 		return false
 	}
-	if err := r.ParseForm(); err != nil {
+	if err := readPostedForm(r); err != nil {
 		return false
 	}
 	return hmac.Equal([]byte(r.FormValue("csrf")), []byte(s.CSRF))
+}
+
+// readPostedForm reads urlencoded bodies and the multipart bodies sent by
+// static/app.js. ParseForm leaves a multipart body unread, and FormValue
+// will not parse it once r.Form is already set.
+func readPostedForm(r *http.Request) error {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err == nil && media == "multipart/form-data" {
+		return r.ParseMultipartForm(32 << 20)
+	}
+	return r.ParseForm()
 }
 
 func (a *App) tooManyFails(ip string) bool {
